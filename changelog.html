@@ -95,7 +95,19 @@
   <div class="rule"></div>
 
   <div class="card">
-    <div class="date"><b>2026-12-11 19:23</b><span class="badge">第 160 批 · 音乐界面：歌手简介始终刷不出来——数据 / 状态 / 渲染三层修复【未上线】</span></div>
+    <div class="date"><b>2026-12-14 19:02</b><span class="badge">第 161 批 · 上线：站点全量上线 + 长期上线规则变更【已上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>规则变更（用户明确要求，长期遵守）</b>：除跑酷、方块前线两款游戏外，所有改动<b>每轮对话内全部上线</b>，不再等「上线」指令；两款游戏及其专属资源<b>永不上线</b>。</li>
+        <li><b>上线范围</b>：线上原停在 <code>batch148</code>（2026-10-06），本地已到 160 批。经「远端 tree ↔ 本地 HEAD」精确比对、剔除两款游戏后，本次推 <b>7 个站点文件</b>：含音乐封面高清化 / 播放按钮几何居中 / 小封面大图灯箱（159）、歌手简介三层修复（160）、音乐封面全站 srcset / 游戏库返回键 / 更新日志站长守卫（156）及日志累计。</li>
+        <li><b>游戏隔离</b>：runner.html / blockpost.html / game-*.js / three-r128 / GLTFLoader / 枪模 / uni 骨骼等 18 个游戏专属文件 <b>0 泄漏</b>，终验确认不在远端。<code>g0045.sb2 / g0054.sb2</code> 线上为 zip 重打包版（内容等价），未回推。</li>
+        <li><b>上线链路</b>：Git Data API 一次提交、blob sha 双向校验、Pages 构建轮询；提交 <code>d683e417</code>，Pages built，<b>7/7 文件校验一致</b>。旧令牌失效，本次用一次性令牌完成，用完即弃、未落盘、未写入凭据管理器。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="date"><b>2026-12-11 19:23</b><span class="badge">第 160 批 · 音乐界面：歌手简介始终刷不出来——数据 / 状态 / 渲染三层修复【已上线·随第161批】</span></div>
     <div class="body">
       <ul class="feat">
         <li><b>根因一 · 数据获取</b>：<code>fetchArtistIntro()</code> 只解析 <code>/artist/introduction</code> 的 <code>introduction</code> 分块数组，<b>完全忽略同一响应里的 <code>briefDesc</code></b>。实测官方接口对大量歌手（尤其只有简短介绍的）<code>introduction</code> 是空数组、正文全在 <code>briefDesc</code>，于是这些歌手一律显示「这位歌手暂时没有公开简介～」，看起来就是「简介始终刷不出来」。另外简介不进缓存、每次打开都重打网络；失败被 <code>.catch(()=&gt;null)</code> 静默吞掉，与「真的没简介」混为一谈，也没法重试。</li>
@@ -112,7 +124,7 @@
   </div>
 
   <div class="card">
-    <div class="date"><b>2026-12-11 18:42</b><span class="badge">第 159 批 · 音乐界面：封面高清化收尾 + 播放按钮几何居中 + 小封面点击查看大图【未上线】</span></div>
+    <div class="date"><b>2026-12-11 18:42</b><span class="badge">第 159 批 · 音乐界面：封面高清化收尾 + 播放按钮几何居中 + 小封面点击查看大图【已上线·随第161批】</span></div>
     <div class="body">
       <ul class="feat">
         <li><b>封面模糊是四条链路叠加，不是「图片被压缩」</b>：<code>artOf()</code> 统一取 240y240、Meting 代理只给 90×90、悬浮窗小封面 <code>plArt</code> 是全站唯一没做 <code>srcset</code> 的环节、卡片 <code>sizes</code> 低估到 200px 让浏览器明明有高清档也选小图；悬浮窗的 <code>transform: scale()</code> 又不参与 <code>srcset</code> 选档。全程没有引入二次压缩或降质。</li>
@@ -168,7 +180,7 @@
   </div>
 
   <div class="card">
-    <div class="date"><b>2026-11-06 17:25</b><span class="badge">第 156 批 · 站点：音乐封面高清化 + 游戏库返回键 + 更新日志仅站长可见【未上线】</span></div>
+    <div class="date"><b>2026-11-06 17:25</b><span class="badge">第 156 批 · 站点：音乐封面高清化 + 游戏库返回键 + 更新日志仅站长可见【已上线·随第161批】</span></div>
     <div class="body">
       <ul class="feat">
         <li><b>音乐封面全面改 srcset 响应式取图</b>：新增 <code>artSrcset / artPick / resolveArt</code>（js/player.js），按「源图上限 × 网易 param 只缩不放」生成多档候选，浏览器按屏幕 DPR 自挑。音乐卡片 5 档 [150,240,360,480,640]、详情页与常驻播放器封面 4 档 [240,500,750,1000]、歌手头像 3 档 [92,184,276]、锁屏 / 通知栏（Media Session）artwork 三档 240/500/1000。此前全站写死单档 URL，DPR 2/3 屏（尤其手机）放大后糊。</li>
