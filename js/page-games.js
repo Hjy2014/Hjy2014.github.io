@@ -10,6 +10,14 @@
   var GAMES_CACHE = window.__hjyGamesCache || null;
 
   function init(signal) {
+    /* 第156批：顶栏滚起来要有投影（跟首页一个样子），否则返回键像是浮在白底上 */
+    (function topbarScroll() {
+      var bar = document.getElementById("gamesNavbar");
+      if (!bar) return;
+      var on = function () { bar.classList.toggle("scrolled", window.scrollY > 8); };
+      on();
+      window.addEventListener("scroll", on, { passive: true, signal: signal });
+    })();
     var GAMES = [];
     var curList = [];
     var shown = 0;

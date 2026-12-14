@@ -284,6 +284,21 @@ a { color: inherit; text-decoration: none; }
 .project-link:hover h3 { color: var(--primary); }
 
 /* ============ Scratch 游戏页 ============ */
+/* 游戏库页顶部的「返回首页」键（第156批）：这页能被直接打开，以前进得去回不来 */
+.gs-back, .nav-links a.gs-back {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px; border-radius: 999px; white-space: nowrap;
+  border: 1.5px solid var(--border); background: var(--bg);
+  color: var(--text); font-size: 0.92rem; font-weight: 600;
+  transition: border-color 0.2s, color 0.2s, background 0.2s, transform 0.2s;
+}
+.gs-back:hover, .nav-links a.gs-back:hover {
+  border-color: var(--primary); color: var(--primary);
+  background: var(--primary-soft); transform: translateY(-1px);
+}
+.gs-back-arrow { display: inline-block; transition: transform 0.2s; }
+.gs-back:hover .gs-back-arrow { transform: translateX(-3px); }
+
 .games-hero {
   padding: 96px 0 40px; text-align: center;
   background:
@@ -360,8 +375,22 @@ a { color: inherit; text-decoration: none; }
   width: 38px; height: 38px; border-radius: 50%; border: none;
   background: var(--primary); color: #fff; font-size: 0.95rem;
   cursor: pointer; opacity: 0.92; transition: transform 0.15s, background 0.2s;
+  /* 第159批：原来这里没有 flex 居中，▶ 字符靠默认行盒排版，字形重心偏左下 → 按钮看着歪。
+     与 .music-fav 对齐，统一补 flex 居中并清掉浏览器默认 padding / line-height。 */
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; line-height: 1;
 }
 .music-play:hover { transform: scale(1.12); background: #4338ca; }
+
+/* 第159批：播放/暂停图标（卡片 / 悬浮窗 / 详情页三处共用）。
+   用内联 SVG 取代字体字符，路径几何重心落在 viewBox 正中，跨字体、跨 DPR 都能精确居中。
+   SVG 尺寸跟随各按钮 font-size（1em），颜色继承按钮 currentColor。 */
+.pico {
+  width: 1em; height: 1em; display: block;
+  fill: currentColor; flex: none; pointer-events: none;
+}
+.pico .i-pause, .is-playing .pico .i-play { display: none; }
+.is-playing .pico .i-pause { display: inline; }
 .music-name {
   margin-top: 10px; font-weight: 700; font-size: 0.92rem;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -479,7 +508,10 @@ a { color: inherit; text-decoration: none; }
 .pf-art {
   width: 46px; height: 46px; border-radius: 10px; object-fit: cover;
   background: var(--bg-alt); flex: none;
+  cursor: zoom-in;   /* 第159批：点小封面看高清大图 */
+  transition: filter 0.18s;
 }
+.pf-art:hover { filter: brightness(1.08); }
 .pl-info { flex: 0 1 auto; min-width: 0; max-width: 52%; }
 .pl-name { font-weight: 700; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-artist { color: var(--text-muted); font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -506,6 +538,7 @@ a { color: inherit; text-decoration: none; }
 .pl-toggle {
   width: 46px; height: 46px; background: var(--primary); color: #fff;
   font-size: 1.1rem; box-shadow: 0 4px 12px rgba(79, 70, 229, 0.35);
+  padding: 0; line-height: 1;   /* 第159批：清默认 padding，SVG 精确居中 */
 }
 .pl-toggle:hover { background: #4338ca; }
 .pl-progress { display: flex; align-items: center; gap: 10px; }
@@ -659,7 +692,7 @@ a { color: inherit; text-decoration: none; }
   display: flex; align-items: center; justify-content: center;
 }
 .np-btn:hover { border-color: var(--primary, #2563eb); color: var(--primary, #2563eb); }
-.np-btn.np-toggle { width: 56px; height: 56px; font-size: 1.3rem; background: var(--primary, #2563eb); border-color: var(--primary, #2563eb); color: #fff; }
+.np-btn.np-toggle { width: 56px; height: 56px; font-size: 1.3rem; background: var(--primary, #2563eb); border-color: var(--primary, #2563eb); color: #fff; padding: 0; line-height: 1; }
 .np-btn.np-toggle:hover { filter: brightness(1.1); }
 .np-volwrap { position: absolute; right: 0; }
 .np-ratewrap { position: absolute; left: 0; }
@@ -908,6 +941,16 @@ a { color: inherit; text-decoration: none; }
   border: 1px solid #e2e8f0; color: #475569; font-size: 0.88rem; line-height: 1.75;
   white-space: pre-wrap; max-height: 190px; overflow-y: auto;
 }
+/* 第160批：简介加载占位 + 失败重试入口，别让这一块空白或只有一句死提示 */
+.artist-intro.is-loading { color: #94a3b8; }
+.artist-intro-msg { margin-right: 10px; }
+.artist-intro-retry {
+  display: inline-block; border: 0; border-radius: 9px; padding: 4px 12px;
+  background: var(--primary); color: #fff; font: inherit; font-size: 0.82rem;
+  cursor: pointer; vertical-align: baseline;
+}
+.artist-intro-retry:hover { background: #4338ca; }
+.artist-intro-retry:focus-visible { outline: 2px solid #4338ca; outline-offset: 2px; }
 .artist-songtitle { color: #64748b; font-size: 0.82rem; margin: 16px 0 8px; }
 .artist-songs {
   flex: 1; min-height: 90px; overflow-y: auto;
@@ -935,4 +978,42 @@ a { color: inherit; text-decoration: none; }
   .artist-avatar { width: 72px; height: 72px; }
   .artist-name { font-size: 1.12rem; }
   .artist-intro { max-height: 140px; }
+}
+
+/* ============ 第159批：歌曲封面大图灯箱（点悬浮窗小封面打开） ============ */
+.art-mask {
+  position: fixed; inset: 0; z-index: 420;
+  background: rgba(8, 12, 24, 0.82); backdrop-filter: blur(8px);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+  animation: artIn 0.2s ease;
+}
+.art-mask[hidden] { display: none; }
+@keyframes artIn { from { opacity: 0; } }
+.art-box {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 14px;
+  max-width: 100%;
+}
+.art-big {
+  display: block;
+  width: min(86vw, 520px); height: min(86vw, 520px);
+  max-width: 86vw; max-height: 72vh;
+  aspect-ratio: 1; object-fit: contain;   /* 保持方形比例，不拉伸、不变形 */
+  border-radius: 16px; background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
+}
+.art-cap {
+  margin: 0; color: #f1f5f9; font-size: 0.95rem; font-weight: 600;
+  text-align: center; max-width: min(86vw, 520px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.art-close {
+  position: absolute; top: -14px; right: -14px; z-index: 2;
+  width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25);
+  background: rgba(30, 36, 54, 0.92); color: #fff; font-size: 0.9rem; line-height: 1;
+  cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0;
+}
+.art-close:hover { background: #ef4444; }
+@media (max-width: 640px) {
+  .art-big { width: 86vw; height: 86vw; }
+  .art-close { top: -10px; right: -6px; }
 }

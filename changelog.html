@@ -8,6 +8,12 @@
 <link rel="stylesheet" href="css/style.css" />
 </head>
 <body data-page="changelog">
+<!-- 第156批：更新日志改成只对站长开放。
+     思路：正文默认先藏起来，确认是站长后由页面末尾的脚本把这段 CSS 摘掉再显示，
+     这样访客打开时不会「先刷出一屏正文再被藏起来」。<noscript> 里放开，
+     万一浏览器禁了脚本，内容照旧（毕竟是纯静态页，做不到真正的服务端鉴权）。 -->
+<style id="logLockCss">.log-page { display: none; }</style>
+<noscript><style>.log-page { display: block !important; }</style></noscript>
 <!-- 样式写在 body 里：站内无刷新换页会把这一段一起搬过去，样式照样生效；
      所有规则都限制在 .log-page 内，不会影响导航栏、播放器等站内部件。 -->
 <style>
@@ -21,6 +27,29 @@
   color: var(--lp-text); line-height: 1.7; padding: 32px 16px 64px;
 }
 .log-page .wrap { max-width: 760px; margin: 0 auto; }
+
+/* 第156批：非站长看到的「无权访问」卡（独立于 .log-page，所以不套 .log-page 前缀） */
+.log-deny {
+  min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  padding: 24px; text-align: center;
+  font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  background: linear-gradient(160deg, #f5f6ff 0%, #eef4ff 60%, #f8fafc 100%);
+  color: #0f172a;
+}
+.log-deny-card {
+  max-width: 420px; background: #fff; border: 1px solid #e2e8f0; border-radius: 20px;
+  padding: 34px 30px 30px; box-shadow: 0 12px 34px rgba(2, 6, 23, 0.08);
+}
+.log-deny-icon { font-size: 2.6rem; line-height: 1; }
+.log-deny h2 { font-size: 1.2rem; font-weight: 800; margin: 14px 0 8px; }
+.log-deny p { color: #64748b; font-size: 0.92rem; line-height: 1.7; margin: 0; }
+.log-deny-tip { margin-top: 8px !important; font-size: 0.85rem !important; color: #94a3b8 !important; }
+.log-deny-btn {
+  display: inline-block; margin-top: 22px; padding: 10px 24px; border-radius: 999px;
+  background: #4f46e5; color: #fff; font-weight: 600; font-size: 0.92rem;
+  text-decoration: none; transition: transform 0.2s, box-shadow 0.2s;
+}
+.log-deny-btn:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(79, 70, 229, 0.35); }
 .log-page h1 { font-size: 1.9rem; font-weight: 800; text-align: center; margin-bottom: 6px; }
 .log-page .sub { text-align: center; color: var(--lp-muted); font-size: .92rem; margin-bottom: 10px; }
 .log-page .rule { width: 64px; height: 5px; border-radius: 99px; background: linear-gradient(90deg, var(--lp-primary), #38bdf8); margin: 0 auto 30px; }
@@ -65,6 +94,170 @@
   <p class="sub">Hjy.Dev · hjy2014.github.io</p>
   <div class="rule"></div>
 
+  <div class="card">
+    <div class="date"><b>2026-12-11 19:23</b><span class="badge">第 160 批 · 音乐界面：歌手简介始终刷不出来——数据 / 状态 / 渲染三层修复【未上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>根因一 · 数据获取</b>：<code>fetchArtistIntro()</code> 只解析 <code>/artist/introduction</code> 的 <code>introduction</code> 分块数组，<b>完全忽略同一响应里的 <code>briefDesc</code></b>。实测官方接口对大量歌手（尤其只有简短介绍的）<code>introduction</code> 是空数组、正文全在 <code>briefDesc</code>，于是这些歌手一律显示「这位歌手暂时没有公开简介～」，看起来就是「简介始终刷不出来」。另外简介不进缓存、每次打开都重打网络；失败被 <code>.catch(()=&gt;null)</code> 静默吞掉，与「真的没简介」混为一谈，也没法重试。</li>
+        <li><b>根因二 · 状态更新</b>：<code>openArtist()</code> 没有请求序号。快速切换歌手时，先点的慢请求回来会<b>无条件覆盖 <code>arIntro</code></b>，出现「名字是新的、简介却是上一个歌手的」（修复前实测：名字 <code>歌手202</code> / 简介 <code>【201】慢请求旧简介</code>）。同一函数里 <code>filterPlayable</code> 的结果尚有 <code>arCur.arid === arid</code> 守卫，简介却没有。且 <code>catch</code> 只写统计和歌曲列表，<b>从不接管简介区</b>。</li>
+        <li><b>根因三 · 页面渲染</b>：加载期 <code>arIntro</code> 被清成一片空白，没有占位；失败时只有一行死文字、<b>没有可点的重试入口</b>；<code>openArtist</code> 也没有 force 通道，想手动刷新都做不到。</li>
+        <li><b>修复① 简介数据合并</b>：<code>fetchArtistIntro()</code> 现在「分块长文 + briefDesc 摘要」都收，<code>briefDesc</code> 与某分块重复时不另起一段；接口明确回 <code>code:200</code> 才缓存「确实无简介」，避免把异常包误记成没简介。</li>
+        <li><b>修复② 缓存与强制刷新</b>：新增 <code>arIntroCache</code>（只缓存成功结果，失败不缓存以便重试）；<code>fetchArtist(arid, force)</code> / <code>fetchArtistIntro(arid, force)</code> 支持 <code>force=true</code> 跳过缓存；<code>HJY.openArtist(arid, aname, force)</code> 第三参数对外可用。重复打开同一歌手不再重复发简介请求（实测 3 次 → 0 次）。</li>
+        <li><b>修复③ 请求序号守卫</b>：新增 <code>arSeq</code>，每次打开 <code>++arSeq</code>；<code>resolveArtistId</code> / <code>fetchArtist</code> / <code>pIntro</code> / <code>pFiltered</code> 每个 <code>await</code> 回来先比对序号，对不上直接丢弃。新增 <code>cancelArtist()</code>，关闭弹窗 / Esc / 点遮罩 / 点歌 / 全部播放时让在途请求作废，避免旧请求把弹窗顶开或串台。</li>
+        <li><b>修复④ 渲染收口</b>：新增 <code>setArtistIntro()</code> / <code>setArtistIntroFail()</code>；加载期显示「正在获取简介…」占位；失败态渲染「提示 + 点这里重试」按钮，点击带 <code>force=true</code> 重新拉取；主链路 <code>catch</code> 也接管简介区（不再留白）。资料接口自带的 <code>prof.briefDesc</code> 作为第二层兜底。</li>
+        <li><b>修复⑤ 样式</b>：新增 <code>.artist-intro.is-loading</code> 灰字占位、<code>.artist-intro-retry</code> 重试按钮（含 hover / focus-visible）。</li>
+        <li><b>验证</b>：新增 <code>cdp_artist160.js</code>（自包含静态服务器 8030 + 可控 mock 网易云接口）——修复前 6 项失败，修复后 <b>13 项全部通过 ALL_OK</b>：briefDesc 兜底 / 并发切换不串台 / 主链路失败不留白 / 加载占位 / 重试按钮真的能重新拉到简介 / 简介缓存命中与 force 绕过 / 全程 0 未捕获异常。截图 <code>shots160/160_artist_intro.png</code>。回归 <code>cdp_music159.js</code> ALL_OK、<code>cdp_reg159.js</code> ALL_OK、<code>cdp_check156.js</code> ALL_OK。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="date"><b>2026-12-11 18:42</b><span class="badge">第 159 批 · 音乐界面：封面高清化收尾 + 播放按钮几何居中 + 小封面点击查看大图【未上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>封面模糊是四条链路叠加，不是「图片被压缩」</b>：<code>artOf()</code> 统一取 240y240、Meting 代理只给 90×90、悬浮窗小封面 <code>plArt</code> 是全站唯一没做 <code>srcset</code> 的环节、卡片 <code>sizes</code> 低估到 200px 让浏览器明明有高清档也选小图；悬浮窗的 <code>transform: scale()</code> 又不参与 <code>srcset</code> 选档。全程没有引入二次压缩或降质。</li>
+        <li><b><code>bigArt()</code> 补齐杂查询串图床直链</b>：原来遇到 <code>?thumbnail=140y140&amp;quality=80</code> 这类非 <code>param=</code> 查询串就放弃升档；现在只要是 <code>music.126.net / music.163.com</code> 直链，一律改写成标准 <code>?param=NyN</code>。代理 URL 不动，仍交给 <code>resolveArt()</code> 跟随 302 取真实地址。</li>
+        <li><b><code>artSrcset()</code> 去重</b>：代理封面在解析前往往只有一张 90×90，会生成「同一张小图写满 7 个档位」的假 <code>srcset</code>，选哪档都是糊的。现在用 <code>seen</code> 去重，宁可少给候选也不给假档。</li>
+        <li><b>悬浮窗小封面补 <code>srcset/sizes</code></b>：新增 <code>PL_WS=[120,240,360,500,640]</code> + <code>sizes=120px</code>，<code>showPlayer()</code> 里挂候选；代理封面再走 <code>resolveArt()</code> 后台升档，并用 <code>dataset.tid</code> 防止切歌竞态把旧结果盖回新歌。</li>
+        <li><b>卡片候选上限 640→1000、<code>sizes</code> 校准</b>：<code>MUSIC_WS=[150,240,360,480,640,800,1000]</code>、<code>sizes="(max-width: 640px) 45vw, 260px"</code>。实测 2 倍屏卡片拿到 640px、3 倍屏手机仍拿 640px（源图上限内最好档），不再是 200px 低估。</li>
+        <li><b>所有封面保持方形不拉伸</b>：卡片 / 详情页 / 悬浮窗小封面统一 <code>object-fit: cover</code> + 方形；大图灯箱用 <code>object-fit: contain</code> + <code>aspect-ratio: 1</code>。</li>
+        <li><b>三处播放按钮统一换内联 SVG</b>：首页卡片（含「飙升榜」「每日推荐」）、悬浮窗 <code>#plToggle</code>、详情页 <code>#npToggle</code> 原来用字体字符 <code>▶ / ⏸</code>，字形视觉重心天然偏左下、不同字体还会漂。现在统一用 <code>PLAY_ICON_SVG</code>（Material 路径，<code>viewBox 0 0 24 24</code>）+ flex 居中 + <code>.pico</code> 固定 <code>1em</code>，用 <code>.is-playing</code> 类切换三角/双竖条显隐，几何中心稳定在 ±0.01px 内。<code>.music-play</code> 顺手清掉默认 <code>padding / line-height</code>。</li>
+        <li><b><code>window.HJY</code> 导出 <code>playIcon / setPlayIcon</code></b>，首页与播放器共用同一套图标和状态切换，避免两处各写一份后再次跑偏。</li>
+        <li><b>新增封面灯箱</b>：点悬浮窗小封面 <code>#plArt</code> 打开 <code>#artMask / #artBig / #artCap</code>，显示歌名·歌手与 1000px 档高清方形大图（<code>ART_WS=[360,500,750,1000]</code>）；支持右上角关闭键、点遮罩空白、Esc 三种关法，Esc 优先级改为先关灯箱。拖拽 / 双击 / 触摸排除列表加入 <code>.pf-art</code>，点封面不会误拖窗口或误开播放详情页。</li>
+        <li><b>验证</b>：<code>cdp_music159.js</code> 全部通过 ALL_OK（桌面 1280×900 DPR2 + 手机 390×844 DPR3，用 <code>fetch(currentSrc) + createImageBitmap()</code> 量真实解码像素，而不是会被密度校正的 <code>naturalWidth</code>）；<code>cdp_reg159.js</code> ALL_OK（22 项真实鼠标手势：播放队列 / 最小化 / 还原 / 详情页 / 歌手页 / 拖拽 / 关闭全部未破）；<code>cdp_check156.js</code> ALL_OK 重跑通过。</li>
+        <li><b>测试脚本两处修正（非产品代码）</b>：<code>cdp_check156.js</code> 的「最新一批在最上面」断言改为只取 <code>YYYY-MM-DD</code> 开头的日期（中文「更早」分页节点按字典序会排到日期之后，被误当最大值）；<code>cdp_music159.js</code> 内置服务器端口从 8018 改到 8028（8018 常被常驻预览服务占用，一旦 <code>EADDRINUSE</code> 会让 mock 图床 404、清晰度断言连带假失败）。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="date"><b>2026-11-06 19:50</b><span class="badge">第 158 批 · 方块前线：场地元素精修——掩体装甲化 + 房屋女儿墙/门阶 + 箱桶轮胎细节 + 地面色斑与草簇【未上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>训练场 13 个大掩体装甲化</b>：原来是一整块纯色积木、六个面一样平。现在加<b>外凸</b>的顶檐盖板、底部深色踢脚带、四角包边柱——箱子有「檐、脚、棱」三级明暗。（第一版把框条藏在箱体里，截图完全看不见，已改成外凸。）</li>
+        <li><b>钢板掩体加铆钉</b>：板面上下两排小圆头、两面都有，光板钢墙有了铆接工艺感。</li>
+        <li><b>集装箱落地裙边</b>：每层箱底加深一档薄条，箱子不再悬浮在灰砖地上。</li>
+        <li><b>木箱换 crateTex 贴图</b>：板条 + 深边框 + 双线包角全画进贴图，零额外网格（堆场 5 堆箱若挂装饰件要多 75 个 draw call，这是刻意取舍）。</li>
+        <li><b>油桶 / 轮胎</b>：油桶两道箍环 + 桶盖、轮胎轮圈 + 灰色轮毂，都烘成一个顶点色网格，每件仍 1 个 draw call（零新增），并挂 <code>userData.parts</code> 随本体碎裂一起消失。</li>
+        <li><b>房屋</b>：屋顶四周女儿墙 + 屋脊压条，门前加圆石纹石阶（0.1m 迈步即过）——一排平顶房不再是一块块光板。</li>
+        <li><b>街灯 / 广场</b>：灯头加罩盖；广场四周包一圈深灰路缘条，地砖与草坪不再颜色硬切。</li>
+        <li><b>瞭望塔</b>：平台三面加护栏（立柱 + 两道横栏，南面梯口留空）。</li>
+        <li><b>集市摊位</b>：台面 + 三件货品（果箱 / 绿箱 / 陶罐）+ 棚沿三片垂帘，不再是空木墩。</li>
+        <li><b>地面色斑</b>：新增半透明中尺度色斑（同色共享材质）——训练场 9 片红土深浅斑、小镇 10 片深草/枯叶斑、堆场 8 片灰/苔斑、沙漠 8 片浅沙斑，大平地不再是一整片匀色。</li>
+        <li><b>植被</b>：小镇草坪补 70 簇细草（避开广场与出生点通路）、沙漠补 34 簇枯草，纯色锥走顶点色大合批零 draw call；树木每棵叶色 ±7% 抖动 + 叶层随机旋转偏移，一排树不再复制粘贴。</li>
+        <li><b>验证</b>：<code>cdp_look158.js</code> 全部通过 ALL_OK（4 图逐项计数 + 掩体配置未丢 + draw call 预算）；draw call 训练场 156 / 小镇 154 / 堆场 219 / 沙漠 157；bf3 / smoke150 / v145 / env157 四套回归全过，页面 0 报错。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="date"><b>2026-11-06 17:43</b><span class="badge">第 157 批 · 方块前线：地图环境第二轮——云染色 + 软边云影 + 远山剪影 + 晴天光尘 + 飞鸟 + 积水微波【未上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>云从「会飞的木板」改成「一团方块云」</b>：原来每朵云是 2~4 块 0.5m 厚的扁板并排，从地面仰看就是一块飘着的木板。现在底层 3~5 块大小不一（厚 1.0~2.0m）错落堆叠、顶上再压 1~2 块小块，整体放大 1.2~1.5 倍，轮廓有起伏才有一团的体积。</li>
+        <li><b>云色跟着环境与天气走</b>：以前云是死白，黄昏的小镇上空七团白板跟天色完全脱节。现在云色先吃环境天光、再吃该图阳光色、最后按天气压灰压暗。实测黄昏小镇 #ffeedd、阴天 #86827d、雨天 #686563。</li>
+        <li><b>软边云影</b>：每朵云在地面投一片同步移动的椭圆暗斑（径向渐变 alpha 贴图——硬边圆盘会变成「地上多了块圆形污渍」），位置顺阳光方向偏移，浓度随阳光：晴 0.26 / 阴 0.083 / 雨 0.052。</li>
+        <li><b>远山剪影环带</b>：围墙外原来直接是天空，四周一眼望穿没纵深。加两层低多边形山脊环（半径 128 / 150，峰线两组正弦叠加）。雾的 far 只有 72~96，128m 外本来会被雾染成全雾色 → 改用 fog:false 手动混雾色，随地图与天气变色（训练场冷蓝 #6685a2、小镇暖棕 #957e69）。只 +2 draw call。</li>
+        <li><b>晴天光尘</b>：90 粒暖白微粒在玩家周围 26m 盒子里缓慢上浮飘荡（就地改写数组、出界回卷，零每帧分配），浓度随天气：晴 0.50 / 阴 0.21 / 雨 0.03。</li>
+        <li><b>飞鸟</b>：3 只方块鸟绕场盘旋（有顺有逆、扑翼），雨天停飞。</li>
+        <li><b>积水微波</b>：积水材质加程序波纹贴图（白底浅灰波线，相乘不破坏原色），UV 缓慢滚动，水面一直在微微流动。</li>
+        <li><b>不变</b>：天气权重（晴 4 : 雾 2 : 雨 1）、玩法数值、地图几何与碰撞、烟雾 / 雨 / 积水既有接口全不动；仅新增只读探针 <code>__BP.env2()</code>。</li>
+        <li><b>验证</b>：<code>cdp_env157.js</code> 全部通过 ALL_OK（18 项断言）；回归 <code>cdp_bf3.js</code> ALL_OK、<code>cdp_smoke150.js</code> ALL_OK（draw call 基线 239~247，与 152 批 241 持平）、<code>cdp_v145.js</code> 全部通过；页面 0 报错。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="date"><b>2026-11-06 17:25</b><span class="badge">第 156 批 · 站点：音乐封面高清化 + 游戏库返回键 + 更新日志仅站长可见【未上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>音乐封面全面改 srcset 响应式取图</b>：新增 <code>artSrcset / artPick / resolveArt</code>（js/player.js），按「源图上限 × 网易 param 只缩不放」生成多档候选，浏览器按屏幕 DPR 自挑。音乐卡片 5 档 [150,240,360,480,640]、详情页与常驻播放器封面 4 档 [240,500,750,1000]、歌手头像 3 档 [92,184,276]、锁屏 / 通知栏（Media Session）artwork 三档 240/500/1000。此前全站写死单档 URL，DPR 2/3 屏（尤其手机）放大后糊。</li>
+        <li><b>代理封面后台升级</b>：meting 代理封面（302 跳直链）先小图占位不挡首屏，后台 resolveArt 解析出直链后再用 srcset 升级。</li>
+        <li><b>实测</b>：2x 屏卡片取 480px、详情页取 500px；3x 手机屏详情页取 750px——均为方形图、源图上限内的最好像素。</li>
+        <li><b>游戏库加返回键</b>：games.html 顶部常驻导航栏 +「← 返回首页」，滚动后顶栏加投影（与首页一致），实测点击经 pjax 回到首页。</li>
+        <li><b>更新日志仅站长可见</b>：此前任何访客（含未登录）都能打开 changelog.html。现在页面顶部内联守卫读本地登录态，非站长立即隐藏正文、标题改「无权访问 · 胡建宇」并显示提示卡，noscript 兜底同样隐藏；主页菜单「更新日志」入口仅站长才输出，普通账号菜单里没有该入口但仍可退出登录；站内无刷新换页到日志页同样拦截 / 放行。</li>
+        <li><b>验证</b>：<code>cdp_check156.js</code> 全部通过 ALL_OK——音乐 2x/3x 取图与 srcset/sizes；返回键存在 / 可见 / 点击回首页 / 滚动投影；未登录 / 普通账号 / 站长三态 + 站内换页 + 菜单入口共 11 项权限断言全绿。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="date"><b>2026-10-24 19:31</b><span class="badge">第 153 批 · 方块前线：烟雾质感重做（云絮贴图 + 明暗冷暖 + 生命周期湍流）【未上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>问题</b>：第 150 批把烟从「灰色方砖 / 低模球」换成了柔边薄板，但那张贴图本质仍是一个同心径向渐变 —— 叠起来还是一片「纯白圆饼」：轮廓是圆的、颜色是纯白、18 团同形同色，运动也只有一条正弦摆动加固定 0.05m/s 上浮。</li>
+        <li><b>贴图换成 fBm 值噪声云絮（3 款变体）</b>：角向低频起伏决定轮廓、细噪声啃边，边界是絮丝而不是一个圆；两层噪声叠出厚薄不匀的体密度再拉对比（浓处成团、淡处近乎透明）；明暗与<b>冷暖</b>直接烘进 RGB —— 亮处偏暖白、暗处偏冷灰。3 张 160px 变体随机取，18 团不再共用一张脸；四边四角 alpha 必为 0，没有方形边界。</li>
+        <li><b>颜色不再单一纯白</b>：新增 <code>SMK_TINTS</code> 六档灰（0x8b9198 → 0xc8c2b8），低处压暗压冷、高处提亮偏暖，按高度加权随机；爆炸烟分「近火团暖棕暗灰 / 外沿偏冷浅灰」两色域；枪口烟与命中尘雾也改冷暖两色随机。</li>
+        <li><b>生命周期</b>：0.5s 淡入（不凭空出现）→ 各自 1.1~2.0s 展开 → 之后仍以 1/4 势头缓慢稀释（边散边胀，不是原地缩小）；上浮 0.09~0.24m/s 且随稀释衰减；两级不同频率湍流（大涡 + 小涡）叠加全局风场 windX/windZ 带偏；自转随烟龄衰减；非等比缩放让轮廓不是圆饼；透明度 smoothstep 淡出。</li>
+        <li><b>随机化与不均匀分布</b>：位置改成「3~4 个气团核心 + 各向抖动」（原来均匀撒一圈，有空心圆环感），水平兜底 ≤2.5m；尺寸 1.7+rand^1.4×2.3（1.7~4.0m，小的多、大的少）；浓度 0.24~0.40；出生延迟 0~0.5s 错峰；初始外扩速度 / 湍流强度 / 转速逐团独立。</li>
+        <li><b>顺手</b>：枪口烟与命中尘雾从「带图案的小方块」改成同尺寸薄板 + 每帧朝相机，并改为上浮（原来跟火花一起往下掉）；爆炸烟团浓度 / 湍流 / 相位逐团随机，膨胀改成加速式。</li>
+        <li><b>不变</b>：烟墙仍是 18 团、寿命 10s、挡视线半径 2.6m，<code>smokeBlocks / botSmoked</code> 判定与 <code>popSmoke / updateSmokes / smkMat / smkDone / smkBoard</code> 的命名和接口全不动；仅新增一个 E2E 钩子 <code>smkClear()</code>（只清烟、不重载地图，截图取样用）。</li>
+        <li><b>验证</b>：<code>cdp_smoke150.js</code> ALL_OK（柔边贴图 / 不受光 / depthWrite 关 / 双面 / 2 三角 / 不透明度 ≤0.42 / 蓬松 ≥2.4m / billboard=1 / 换图回收 18 份材质 / 36 团只 +36 draw call）；<code>cdp_bf3.js</code> ALL_OK；<code>cdp_v145.js</code> 全部通过；烟中视线阻断 true、烟外 false、清烟后 false。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="date"><b>2026-10-24 18:50</b><span class="badge">第 152 批 · 方块前线：人物形象与地图配色精修【未上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>主角配色收敛</b>：裤子从 <b>#3f49c9 亮紫蓝</b> 换成深靛蓝灰（#32405c / #2c3950 / #3a4966），肤色去掉橙调（#c58d6e → #c99a7e），上衣青绿压一档。原来青绿上衣 + 亮紫裤子 + 纯黑装具 + 橙色手是四种原色互不相让，现在是「青绿主色 + 深靛辅色 + 炭灰装具」三级层次。</li>
+        <li><b>装具补明暗</b>：默认装具色 0x3a4046 → 0x454d57，暗部系数 0.68 → 0.80。帽檐 / 背包 / 腰带 / 弹匣包原来是清一色近黑，人物在亮场景里糊成一团黑影；现在「头盔 &gt; 背心 &gt; 配件」分得开。</li>
+        <li><b>背心收窄 + 帽箍 + 背包重做</b>：背心 0.6×0.46 → 0.54×0.42（原来盖满躯干，青色 T 恤一点不露），另加两条 MOLLE 横向织带；头盔下沿加一圈<b>帽箍</b>，把黑帽子和头发分开，消除贴片感；背包 0.46×0.4×0.16 → 0.38×0.32×0.14，加包盖 + 两条竖向束带，背面不再是整块黑板。仍只用两个材质 + 躯干合批，每角色只多 1 个 draw call。</li>
+        <li><b>地面配色降饱和</b>：草地 #5db544（荧光黄绿）→ #4d8b3c 一档，沙地 / 红土 / 石地同步压暗。原来正午强光下草皮过曝，把人物和砖墙一起压成灰片。</li>
+        <li><b>训练场掩体换色</b>：亮蓝 / 朱红 / 草绿 / 紫 / 明黄 → 钢蓝 / 砖红 / 军绿 / 灰紫 / 土黄。五色仍分得清掩体，但不再像一堆塑料积木。</li>
+        <li><b>棕榈树重做</b>：原来 6 片 2.2m 亮绿平板，远看就是一把塑料遮阳伞；改成 7 片<b>两段式下垂叶</b>（内段近水平、外段下垂）+ 深色冠芯，颜色压到深橄榄绿。</li>
+        <li><b>集装箱去饱和</b>：新增 desatHex() 工具，container() 入口统一去饱和 24%——红箱 / 蓝箱原来亮到发荧。</li>
+        <li><b>小镇广场两处违和</b>：天顶紫蓝 #6a6ea8 改灰蓝 #5d7fa6（紫天压着亮绿草坪是全镇最刺眼的对比）；喷泉柱顶 r=0.5 正圆青球压扁成 1.1 : 0.6 的水花盘，去掉「细柱顶大球」的蘑菇造型。</li>
+        <li><b>彩旗收敛</b>：广场 19 面 + 大厅 15 面六色彩旗各收敛成三色（广场砖红 / 琥珀 / 米白，大厅青 / 钢蓝 / 米白），并把 34 个一次性材质换成 6 个共享材质。</li>
+      </ul>
+      <ul class="fix">
+        <li><b>测试</b>：新增 E2E 观光相机 __BP.freeCam / freeCamOff（仅 ?e2e=1），可冻结相机俯瞰全图；四张地图各拍俯瞰 / 平视 / 斜视三视角 + 人物三视图 + 大厅，五轮截图对比迭代。</li>
+        <li><b>范围</b>：只动颜色常量与装饰件尺寸，玩家弹道、命中判定、天气系统、性能合批逻辑均未改动。</li>
+      </ul>
+    </div>
+  </div>
+
+      <div class="card">
+    <div class="date"><b>2026-10-06 18:41</b><span class="badge">第 149 批 · 方块火线：港口降雨全面升级（雨丝风斜 + 溅射涟漪 + 雨雾湿地反光）【未上线】</span></div>
+    <ul class="feat">
+      <li><b>雨丝重做</b>：雨滴从「竖直圆点」改为<b>沿速度方向的雨丝线段</b>（1000 段 / 1 个 draw call），顶点色「头亮尾暗」，每滴快慢明暗各不相同 —— 告别「墙皮从楼上掉」的观感。</li>
+      <li><b>风斜</b>：风场随时间缓慢摆动，雨越大风越猛；每滴受风系数不同 → 倾角长短各异，无风竖直、大风明显倾斜。</li>
+      <li><b>落地溅射</b>：雨滴落地/落水溅起小水花（软圆光点、逐滴淡出），落水一次溅 3 瓣、力度更大。</li>
+      <li><b>落点涟漪</b>：落点扩散圆环（InstancedMesh）；<b>落在积水上更大、更亮、更持久</b>，普通地面小而淡。</li>
+      <li><b>雨雾</b>：贴地雾团随风缓漂，雨越大越浓，远处灰蒙蒙一片。</li>
+      <li><b>湿地表现</b>：地面自动压暗 + 一层缓慢流动的反光贴片；<b>积水变亮变蓝</b>（反射天空色）。</li>
+      <li>过渡期间所有效果随 10 秒混合进度<b>同步渐变</b>，雨停后地面、积水、雾全部自动还原。</li>
+    </ul>
+    <ul class="fix">
+      <li><b>性能</b>：降雨全套只增加 <b>4 个 draw call</b>（大厅 A/B 实测 126 → 130）；水花/涟漪/雾团全部槽位复用，每帧零 new、零 GC 压力，溅射与涟漪有每帧生成预算。</li>
+    </ul>
+  </div>
+
+      <div class="card">
+    <div class="date"><b>2026-10-06 20:03</b><span class="badge">第 151 批 · 方块火线：天气权重 + 地面积水反射 + 喷泉穿模修复 + 拾取物灰框修复【未上线】</span></div>
+    <div class="body">
+      <ul class="feat">
+        <li><b>天气随机权重</b>：从「晴 3 : 其余 1」调整为 <b>晴 4 : 雾 2 : 雨 1</b>（阴天 1）——晴天最常见、雨天最难得；换天气仍排除当前天气。</li>
+        <li><b>地面轻微积水</b>：每局换图后用 CubeCamera 烘一张 128px 立方环境贴图（一次性、运行时零开销），积水贴片以它做环境反射——楼房 / 集装箱 / 树 / 天空都倒映在水面上；四张地图共 11 片软边椭圆积水，共用一份材质，全部登记进水面清单，<b>雨点落进积水自动出更大更亮的涟漪</b>。</li>
+        <li><b>喷泉穿模修复</b>：原水面整块圆盘与池壁顶面同高（y=0.85）深度打架抖出斑马纹、边缘从池沿穿出——改为<b>环形水面</b>贴在池顶上方 3cm，中空套住中央柱，柱根加锥形护圈过渡；水色改真实水蓝 + 环境反射，倒映广场四周。</li>
+        <li><b>拾取物灰框修复</b>：补给包表情是矩形 Sprite，透明像素也写深度，把雨天湿地反光贴片「剜」出一块灰色矩形——包 Sprite 与人机名牌 Sprite 都改 <b>depthWrite:false</b>，灰框消失。</li>
+      </ul>
+      <ul class="fix">
+        <li><b>性能</b>：积水共用一份材质（每图只多 2~3 个 draw call）；环境贴图每局只烘一次（6 面一次性开销）；玩法数值零改动。</li>
+      </ul>
+    </div>
+  </div>
+
+      <div class="card">
+    <div class="date"><b>2026-10-06 19:09</b><span class="badge">第 150 批 · 方块火线：烟雾重做——灰色方块 → 柔边云絮【未上线】</span></div>
+    <div class="body">
+      <p><b>烟雾全面重做（第150批）</b>：爆炸烟团、烟雾弹烟墙、枪口烟、命中尘雾四类「灰烟」统一换成柔边云絮——多层絮团叠加的程序贴图（中心浓、向外自然化开，没有直角硬边）、改用不受光材质（不再被切成明暗两半）、每帧朝相机 billboard + 缓慢自转（边翻卷边飘走）。</p>
+      <p><b>更稀薄更蓬松</b>：烟墙不透明度 0.42~0.56 → 0.24~0.36，团块 2.6~4.5m；爆炸烟 0.85 → 0.5 起快速化开、先膨胀后淡出（原来原地缩小硬消失）、寿命 1.1s → 2.2s；爆炸烟从煤块黑改成淡灰云色。</p>
+      <p><b>性能</b>：几何 1 份共享薄板；材质走空闲池循环复用（原来每颗烟雾弹 new 18 份材质、爆炸每次 11 份丢给 GC）；36 团烟实测只 +13~36 个 draw call。</p>
+      <p><b>验证</b>：新增烟雾专项回归（20 项断言 + 5 张截图）ALL_OK；全量回归全绿（对局专项 / 对局全量 / 天气 / 大厅 / 大厅房间 / 触屏）。</p>
+    </div>
+  </div>
       <div class="card">
     <div class="date"><b>2026-10-06 13:20</b><span class="badge">第 148 批 · 主页作品区按环境切换：线上恢复两张占位卡 + 隐藏游戏卡【已上线】</span></div>
     <ul class="feat">
@@ -1721,5 +1914,32 @@
   </div>
 </div>
 </div>
+<!-- 第156批：访客（或未登录、或登录的不是站长）看到的提示，默认 hidden，由末尾脚本放开 -->
+<div class="log-deny" id="logDeny" hidden>
+  <div class="log-deny-card">
+    <div class="log-deny-icon">🔒</div>
+    <h2>这个页面只有站长能看</h2>
+    <p>网站更新日志记录的是内部改动明细，暂不对外开放。</p>
+    <p class="log-deny-tip">如果你就是站长，请回首页用站长账号登录后再进来。</p>
+    <a class="log-deny-btn" href="index.html">← 返回首页</a>
+  </div>
+</div>
+<script>
+/* 第156批：站长以外的访客到此为止 —— 静态页改不了服务端，这里做到「正文根本不进 DOM 渲染区」。
+   验证身份 → 摘掉隐藏 CSS 显示正文；否则把提示卡放出来。放在这里（正文之后）是为了
+   无刷新换页时也能跑：site.js 会把页面里的内联脚本重建执行。 */
+(function () {
+  var ok = false;
+  try { ok = localStorage.getItem("hjy_login_user") === "hjy2014"; } catch (e) { /* 隐私模式忽略 */ }
+  if (ok) {
+    var css = document.getElementById("logLockCss");
+    if (css && css.parentNode) css.parentNode.removeChild(css);
+  } else {
+    var deny = document.getElementById("logDeny");
+    if (deny) deny.hidden = false;
+    if (document.title) document.title = "无权访问 · 胡建宇";   /* 别把日志标题留在标签页上 */
+  }
+})();
+</script>
 </body>
 </html>

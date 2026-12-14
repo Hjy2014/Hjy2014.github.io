@@ -149,8 +149,10 @@
             '<span class="avatar logged" aria-label="用户头像">👤</span>' +
           "</div>" +
           '<div class="user-menu" id="userMenu">' +
-            (isOwner ? '<a class="menu-admin" href="https://github.com/Hjy2014/Hjy2014.github.io" target="_blank" rel="noopener">🛠 管理网页</a>' : "") +
-            '<a class="menu-log" href="changelog.html">📝 网站更新日志</a>' +
+            /* 第156批：更新日志只对站长开放（随便填个用户名就登录的访客不该看到内部改动明细），
+               changelog.html 那边也有同样的守卫，直接输网址也进不去 */
+            (isOwner ? '<a class="menu-admin" href="https://github.com/Hjy2014/Hjy2014.github.io" target="_blank" rel="noopener">🛠 管理网页</a>' +
+                       '<a class="menu-log" href="changelog.html">📝 网站更新日志</a>' : "") +
             '<button class="menu-logout" id="logoutBtn">退出登录</button>' +
           "</div>";
         var chip = document.getElementById("userChip");
@@ -377,14 +379,46 @@
       }).join('<span class="music-artist-sep"> / </span>');
     }
 
+    /* 第156批：封面按「卡片实际宽度 × 设备像素比」给候选，不再一律 240y240。
+       第159批：桌面栅格是 repeat(auto-fill, minmax(150px,1fr))，宽屏下卡片可达 ~260px；
+       3x 屏就要 780px —— 原上限 640w 不够，补到 800/1000 两档，并把桌面 sizes 从
+       写死的 200px 提到 260px（写小了浏览器会挑偏小的候选，正是「明明有高清图还是糊」的成因）。 */
+    var MUSIC_WS = [150, 240, 360, 480, 640, 800, 1000];
+    var MUSIC_SIZES = "(max-width: 640px) 45vw, 260px";
+    /* 老缓存的 player.js 里还没有这个工具，取不到就不输出 srcset（退回原来的写法） */
+    var artSet = HJY.artSrcset || function () { return ""; };
+    /* 第159批：播放/暂停图标复用播放器的 SVG，老缓存的 player.js 没有就退回字符 */
+    var playSvg = HJY.playIcon ? HJY.playIcon() : "▶";
+    var setIcon = HJY.setPlayIcon || function (b, on) { b.textContent = on ? "⏸" : "▶"; };
+
+    /* 第156批补：榜单走的是 Meting 兜底时代理封面只有 90x90，卡片在小屏/高分屏上都糊。
+       渲染完扫一遍，把代理封面后台解析成真图床地址再换高清 srcset（每首只跳一次，有缓存） */
+    function upgradeProxyArts() {
+      if (!HJY.resolveArt || !HJY.isProxyArt) return;
+      musicGrid.querySelectorAll("img.music-art").forEach(function (img) {
+        var u = img.getAttribute("src") || "";
+        if (!HJY.isProxyArt(u) || img.dataset.up === "1") return;
+        img.dataset.up = "1";
+        HJY.resolveArt(u).then(function (real) {
+          if (!real || real === u || !img.isConnected) return;
+          var ss = artSet(real, MUSIC_WS);
+          if (ss) { img.srcset = ss; img.sizes = MUSIC_SIZES; }
+          img.src = real;
+        });
+      });
+    }
+
     function trackCard(t) {
       var fav = HJY.isFav(t.id);
       var isCur = HJY.currentId() === t.id;
       return '<div class="music-card' + (isCur ? " playing" : "") + '" data-id="' + t.id + '">' +
         '<div class="music-art-wrap">' +
-          '<img class="music-art" src="' + esc(t.art) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="pfImgFallback(this)" />' +
+          '<img class="music-art" src="' + esc(t.art) + '"' +
+            (artSet(t.art, MUSIC_WS) ? ' srcset="' + esc(artSet(t.art, MUSIC_WS)) + '" sizes="' + MUSIC_SIZES + '"' : "") +
+            ' alt="" loading="lazy" referrerpolicy="no-referrer" onerror="pfImgFallback(this)" />' +
           '<button class="music-fav" data-act="fav" aria-label="收藏">' + (fav ? "❤️" : "🤍") + "</button>" +
-          '<button class="music-play" data-act="play" aria-label="播放">' + (isCur && HJY.isPlaying() ? "⏸" : "▶") + "</button>" +
+          '<button class="music-play' + (isCur && HJY.isPlaying() ? " is-playing" : "") +
+            '" data-act="play" aria-label="' + (isCur && HJY.isPlaying() ? "暂停" : "播放") + '">' + playSvg + "</button>" +
         "</div>" +
         '<p class="music-name" title="' + esc(t.name) + '">' + esc(t.name) + "</p>" +
         '<p class="music-artist">' + artistLine(t) + "</p>" +
@@ -407,7 +441,7 @@
         var on = cid != null && String(cid) === card.dataset.id && playing;
         card.classList.toggle("playing", on);
         var b = card.querySelector(".music-play");
-        if (b) b.textContent = on ? "⏸" : "▶";
+        if (b) setIcon(b, on);   /* 第159批：切类，不再覆盖 SVG */
       });
     }
 
@@ -454,6 +488,7 @@
       } else if (musicView === "home" && !list.length) musicStatus.textContent = "今日推荐生成中…";
       else musicStatus.textContent = "";
       musicGrid.innerHTML = list.map(trackCard).join("");
+      upgradeProxyArts();
       if (musicView === "hist" && histSelMode) {
         musicGrid.querySelectorAll(".music-card").forEach(function (card) {
           if (histSel.has(Number(card.dataset.id))) card.classList.add("hist-sel");

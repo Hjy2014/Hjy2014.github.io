@@ -82,6 +82,18 @@
     throw lastErr || new Error("所有网络通道都失败了");
   }
 
+  /* 第159批：播放/暂停图标统一改用内联 SVG。
+     原来用的是字体字符 ▶ / ⏸ —— 这类符号的字形重心天生偏左下（三角的视觉中心不在字身框正中，
+     双竖条同理），各系统字体渲染还不一致；再叠加 .music-play 没有 flex 居中、按钮默认 padding
+     左右不对称，看起来就是「轻微偏左下方」。SVG 走几何居中 + flex 居中，任何字体/DPR 都对齐。 */
+  /* 采用 Material 官方 play_arrow / pause 路径：三角形与双竖条的几何重心都落在
+     24×24 viewBox 正中，配合按钮 flex 居中即可像素级对齐，不受字体基线影响。 */
+  var PLAY_ICON_SVG =
+    '<svg class="pico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<path class="i-play" d="M8 5v14l11-7z"/>' +
+      '<path class="i-pause" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>' +
+    '</svg>';
+
   function artOf(al) {
     var u = (al && al.picUrl) || "";
     return u.replace("http://", "https://") + (u && u.indexOf("?") < 0 ? "?param=240y240" : "");
@@ -92,12 +104,70 @@
     if (!u) return u;
     var tag = "param=" + size + "y" + size;
     if (/param=\d+y\d+/.test(u)) return u.replace(/param=\d+y\d+/, tag); /* 已带小图参数 → 原地升级 */
-    if (u.indexOf("?") < 0) return u + "?" + tag;
-    return u; /* 带别的查询串（代理 URL 等）不敢乱动 */
+    var q = u.indexOf("?");
+    if (q < 0) return u + "?" + tag;
+    /* 第159批：图床直链即便带了「别的」查询串（?thumbnail=… / &t=…），也能安全整段换成
+       标准 param=NyN —— 过去一律「不敢乱动」，这类封面就永远停在接口给的低分辨率上。
+       代理 URL（api.injahow.cn/meting，只有 90x90）不是图床，保持原样交给 resolveArt。 */
+    if (/^https:\/\/[^/]*music\.(126\.net|163\.com)/i.test(u)) return u.slice(0, q) + "?" + tag;
+    return u;
+  }
+  /* 第156批：封面不再「一刀切」——过去详情页固定要 500y500，可人家图床
+     明明能给到原图短边为止（实测 3840 的原图，param=1500y1500 照给），
+     于是 2x / 3x 屏上按比例一看就虚。现在按展示尺寸给一串候选，
+     交给浏览器按设备像素比自己挑最合适的一档：1x 屏省流量，3x 屏点对点清晰。 */
+  function artSrcset(u, sizes) {
+    if (!u) return "";
+    var out = [], seen = {};
+    for (var i = 0; i < sizes.length; i++) {
+      var url = bigArt(u, sizes[i]);
+      /* 第159批：代理封面 bigArt 升不了档，会退化成「同一张 90x90 写 5 遍」的假 srcset，
+         浏览器按 w 描述符挑来挑去还是那张糊图，反而掩盖了问题。这种只输出单档（等于不用
+         srcset），后续 resolveArt 解析出真图床地址后页面脚本会重挂真正的多档 srcset。 */
+      if (seen[url]) continue;
+      seen[url] = 1;
+      out.push(url + " " + sizes[i] + "w");
+    }
+    return out.join(", ");
+  }
+  /* 第156批补：Meting 代理封面（api.injahow.cn/meting/?type=pic&id=…）302 跳到的只是 90x90 小图，
+     直接放大必糊。跟随一次跳转拿到真正的 music.126.net 地址（响应头到了就取消正文下载），
+     之后 bigArt/artSrcset 就能正常升档。结果按代理 URL 缓存，同首歌只跳一次 */
+  var artResolveCache = {};
+  function isProxyArt(u) { return /api\.injahow\.cn\/meting\//.test(u || "") && /type=pic/.test(u || ""); }
+  function resolveArt(u) {
+    if (!isProxyArt(u)) return Promise.resolve(u || "");
+    var c = artResolveCache[u];
+    if (c) return Promise.resolve(c === "…" ? u : c);
+    artResolveCache[u] = "…";
+    return new Promise(function (res) {
+      var done = function (v) { artResolveCache[u] = v; res(v); };
+      try {
+        var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var tm = setTimeout(function () { try { ctl && ctl.abort(); } catch (e) {} }, 6000);
+        fetch(u, ctl ? { signal: ctl.signal } : {}).then(function (r) {
+          clearTimeout(tm);
+          try { r && r.body && r.body.cancel && r.body.cancel(); } catch (e) {}
+          var real = (r && r.url) || "";
+          done(real.indexOf("music.126.net") >= 0 ? real : u);
+        }).catch(function () { clearTimeout(tm); done(u); });
+      } catch (e) { done(u); }
+    });
+  }
+  /* 不支持 srcset 的老浏览器兜底：按「CSS 尺寸 × DPR」挑候选里最小但够用的那一档，
+     和浏览器的挑选算法保持一致，两边算的是同一张图（不会重复下载） */
+  function artPick(u, css, widths) {
+    if (!u) return u;
+    var dpr = Math.min(3, Math.max(1, (window.devicePixelRatio || 1)));
+    var need = css * dpr, pick = widths[widths.length - 1];
+    for (var i = 0; i < widths.length; i++) { if (widths[i] >= need) { pick = widths[i]; break; } }
+    return bigArt(u, pick);
   }
 
   /* 图片加载失败兜底（卡片内联 onerror 用到，必须是全局函数） */
   window.pfImgFallback = function (img) {
+    /* 第156批：先摘掉 srcset —— 带着 srcset 改 src 无济于事，浏览器会回去挑候选里那张坏图 */
+    img.removeAttribute("srcset");
     var step = +(img.dataset.fb || 0);
     if (step === 0) {
       img.dataset.fb = "1";
@@ -322,7 +392,7 @@
     "      </div>",
     "    </div>",
     '    <button class="pl-btn" id="plPrev" aria-label="上一首">⏮</button>',
-    '    <button class="pl-btn pl-toggle" id="plToggle" aria-label="播放/暂停">▶</button>',
+    '    <button class="pl-btn pl-toggle" id="plToggle" aria-label="播放/暂停">' + PLAY_ICON_SVG + '</button>',
     '    <button class="pl-btn" id="plNext" aria-label="下一首">⏭</button>',
     '    <button class="pl-fav" id="plFav" aria-label="收藏">🤍</button>',
     '    <div class="pl-ratewrap">',
@@ -361,7 +431,7 @@
     "            </div>",
     "          </div>",
     '          <button class="np-btn" id="npPrev" aria-label="上一首">⏮</button>',
-    '          <button class="np-btn np-toggle" id="npToggle" aria-label="播放/暂停">▶</button>',
+    '          <button class="np-btn np-toggle" id="npToggle" aria-label="播放/暂停">' + PLAY_ICON_SVG + '</button>',
     '          <button class="np-btn" id="npNext" aria-label="下一首">⏭</button>',
     '          <div class="np-volwrap">',
     '            <button class="np-btn" id="npVol" aria-label="音量" title="音量">🔊</button>',
@@ -390,6 +460,14 @@
     '    <div class="artist-intro" id="arIntro"></div>',
     '    <p class="artist-songtitle" id="arSongTitle"></p>',
     '    <div class="artist-songs" id="arSongs"></div>',
+    "  </div>",
+    "</div>",
+    /* 第159批：点悬浮窗小封面 → 看这首歌的高清封面大图 */
+    '<div class="art-mask" id="artMask" hidden>',
+    '  <div class="art-box" role="dialog" aria-modal="true" aria-label="歌曲封面">',
+    '    <button class="art-close" id="artClose" aria-label="关闭封面" title="关闭">✕</button>',
+    '    <img class="art-big" id="artBig" alt="歌曲封面" referrerpolicy="no-referrer" onerror="pfImgFallback(this)" />',
+    '    <p class="art-cap" id="artCap"></p>',
     "  </div>",
     "</div>",
   ].join("\n");
@@ -423,6 +501,9 @@
   var npMask = document.getElementById("npMask");
   var npClose = document.getElementById("npClose");
   var npArt = document.getElementById("npArt");
+  /* 第156批：详情页封面的候选宽度与 sizes —— 改 CSS 里 .np-art 尺寸时要同步改这两行 */
+  var NP_WS = [250, 375, 500, 750, 1000];
+  var NP_SIZES = "(max-width: 640px) 170px, 250px";
   var npName = document.getElementById("npName");
   var npArtist = document.getElementById("npArtist");
   var npLyrics = document.getElementById("npLyrics");
@@ -447,6 +528,17 @@
   var arPlayAll = document.getElementById("arPlayAll");
   var arSongTitle = document.getElementById("arSongTitle");
   var arSongs = document.getElementById("arSongs");
+  /* 第159批：封面大图灯箱 + 悬浮窗小封面的高清档位。
+     plArt CSS 只有 46px，但悬浮窗能被 scale 放大到 2.5 倍、叠 3x 屏 → 最坏约 345 物理像素，
+     过去裸用 240y240（代理封面更是 90x90）必然发虚，这里按展示尺寸给候选。 */
+  var artMask = document.getElementById("artMask");
+  var artClose = document.getElementById("artClose");
+  var artBig = document.getElementById("artBig");
+  var artCap = document.getElementById("artCap");
+  var PL_WS = [120, 240, 360, 500, 640];
+  var PL_SIZES = "120px";
+  var ART_WS = [360, 500, 750, 1000];
+  var ART_SIZES = "(max-width: 640px) 86vw, 520px";
 
   /* ================= 状态 ================= */
   var queue = [], queueIdx = -1, queueSource = "", playSeq = 0;
@@ -541,17 +633,29 @@
   function pct(n) { return Math.round(n * 100) + "%"; }
   function setMediaSession(t) {
     if (!("mediaSession" in navigator)) return;
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: t.name || "",
-        artist: t.artist || "",
-        album: t.album || "",
-        artwork: t.art ? [
-          { src: t.art, sizes: "240x240", type: "image/jpeg" },
-          { src: bigArt(t.art, 500), sizes: "500x500", type: "image/jpeg" },
-        ] : [],
+    var apply = function (art) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: t.name || "",
+          artist: t.artist || "",
+          album: t.album || "",
+          artwork: art ? [
+            { src: bigArt(art, 240), sizes: "240x240", type: "image/jpeg" },
+            { src: bigArt(art, 500), sizes: "500x500", type: "image/jpeg" },
+            /* 第156批：锁屏 / 系统通知有时会把封面放到很大，补一档高清 */
+            { src: bigArt(art, 1000), sizes: "1000x1000", type: "image/jpeg" },
+          ] : [],
+        });
+      } catch (e) { /* 老浏览器忽略 */ }
+    };
+    /* 代理封面先跳一次拿到真图床地址，再按档位填 artwork（拿到的只是 90x90 就没意义了） */
+    if (t.art && isProxyArt(t.art)) {
+      var tid = String(t.id);
+      resolveArt(t.art).then(function (real) {
+        var cur = current && current();
+        if (cur && String(cur.id) === tid) apply(real);
       });
-    } catch (e) { /* 老浏览器忽略 */ }
+    } else apply(t.art);
   }
   function setMediaState(st) {
     if (!("mediaSession" in navigator)) return;
@@ -619,7 +723,7 @@
   }
   var dragState = null;
   playerBar.addEventListener("pointerdown", function (e) {
-    if (e.target.closest("button, input, .pf-resize, .np-volpop, .np-ratepop")) return;
+    if (e.target.closest("button, input, .pf-art, .pf-resize, .np-volpop, .np-ratepop")) return;
     /* 别急着劫持：先记起点，挪动超阈值才算拖——
        否则 setPointerCapture 会把 click 重定向到悬浮窗，歌手名/歌名的点击就废了 */
     dragState = { sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, id: e.pointerId, moved: false };
@@ -651,7 +755,7 @@
   playerBar.addEventListener("pointerup", endDrag);
   playerBar.addEventListener("pointercancel", endDrag);
   playerBar.addEventListener("dblclick", function (e) {
-    if (e.target.closest("button, input, .pf-resize, .np-volpop, .np-ratepop")) return;
+    if (e.target.closest("button, input, .pf-art, .pf-resize, .np-volpop, .np-ratepop")) return;
     openNowPlaying(); /* 双击空白处 = 打开播放详情页 */
   });
 
@@ -660,7 +764,7 @@
   if (IS_TOUCH) {
     var lastTapT = 0, lastTapX = 0, lastTapY = 0;
     playerBar.addEventListener("touchend", function (e) {
-      if (e.target.closest("button, input, .pf-resize, .pl-artist, .np-volpop, .np-ratepop")) return;
+      if (e.target.closest("button, input, .pf-art, .pf-resize, .pl-artist, .np-volpop, .np-ratepop")) return;
       var t = e.changedTouches && e.changedTouches[0];
       if (!t) return;
       var now = Date.now();
@@ -811,7 +915,25 @@
     if (t.art) {
       plArt.dataset.fb = "";
       plArt.style.visibility = "visible";
+      plArt.dataset.tid = String(t.id);
+      /* 第159批：小封面也走 srcset 升档，不再裸用 t.art（240y240 / 代理 90x90）。
+         先摘 srcset 再设 src，避免带着旧候选改 src 被浏览器挑回旧图。 */
+      plArt.dataset.ss = "";
+      plArt.removeAttribute("srcset");
       plArt.src = t.art;
+      var ss = artSrcset(t.art, PL_WS);
+      if (ss) { plArt.dataset.ss = ss; plArt.sizes = PL_SIZES; plArt.srcset = ss; }
+      /* 代理封面只有 90x90：后台解析出真图床地址后重挂多档 srcset */
+      if (isProxyArt(t.art)) {
+        var tid = String(t.id);
+        resolveArt(t.art).then(function (real) {
+          if (real === t.art || plArt.dataset.tid !== tid) return;
+          plArt.removeAttribute("srcset");
+          plArt.src = real;
+          var ss2 = artSrcset(real, PL_WS);
+          if (ss2) { plArt.dataset.ss = ss2; plArt.sizes = PL_SIZES; plArt.srcset = ss2; }
+        });
+      }
     } else plArt.style.visibility = "hidden";
     plName.textContent = t.name;
     plName.title = t.name;
@@ -830,10 +952,19 @@
     npSyncTime();
     setMediaPos();
   }
+  /* 第159批：播放/暂停只切 .is-playing 类，由 CSS 决定显示三角还是双竖条。
+     不再用 textContent 写字体字符（字形重心偏左下，且会把 SVG 覆盖掉）。 */
+  function setPlayIcon(btn, playing) {
+    if (!btn) return;
+    if (btn.querySelector && !btn.querySelector(".pico")) btn.innerHTML = PLAY_ICON_SVG;
+    btn.classList.toggle("is-playing", !!playing);
+    btn.setAttribute("aria-label", playing ? "暂停" : "播放");
+  }
   function refreshPlaying() {
     var cur = current();
-    plToggle.textContent = cur && !musicAudio.paused ? "⏸" : "▶";
-    npToggle.textContent = plToggle.textContent;
+    var playing = !!(cur && !musicAudio.paused);
+    setPlayIcon(plToggle, playing);
+    setPlayIcon(npToggle, playing);
     emit(stateListeners, { track: cur, playing: isPlaying() });
   }
 
@@ -999,13 +1130,32 @@
     npArt.dataset.tid = String(t.id);
     if (t.art) {
       npArt.dataset.fb = ""; npArt.style.visibility = "visible";
+      npArt.dataset.ss = ""; npArt.removeAttribute("srcset");
       npArt.src = t.art;                 /* 先显示卡片同款缩略图，别让用户盯着白框等 */
-      var hi = bigArt(t.art, 500);       /* 250px 展示 + 高分屏 2x，500y500 点对点清晰 */
-      if (npArt.dataset.hi !== hi) {
-        npArt.dataset.hi = hi;
-        var im = new Image();            /* 高清图在后台预载，载完再换，无闪烁 */
-        im.onload = function () { if (npArt.dataset.hi === hi) npArt.src = hi; };
-        im.src = hi;
+      var small = window.matchMedia && window.matchMedia("(max-width: 640px)").matches;
+      var cssW = small ? 170 : 250;      /* 与 CSS 里 .np-art 的两个宽度保持一致 */
+      var ss = artSrcset(t.art, NP_WS);
+      if (npArt.dataset.ss !== ss) {
+        npArt.dataset.ss = ss;
+        npArt.sizes = NP_SIZES;
+        /* 后台预载「本屏真正够用的那一档」（250px × DPR2 → 500w，手机上 170px × DPR3 → 500w…），
+           载完再把 srcset 挂上，旧图保持到新图解码完成，不闪、不再是大白框，也不再浪费原图像素 */
+        var im = new Image();
+        im.onload = function () { if (npArt.dataset.ss === ss) npArt.srcset = ss; };
+        im.src = artPick(t.art, cssW, NP_WS);
+      }
+      /* 代理封面只有 90x90：后台解析出真图床地址后，按同一套档位重挂 srcset */
+      if (isProxyArt(t.art)) {
+        var tid = String(t.id);
+        resolveArt(t.art).then(function (real) {
+          if (real === t.art || npArt.dataset.tid !== tid) return;
+          var ss2 = artSrcset(real, NP_WS);
+          npArt.dataset.ss = ss2;
+          npArt.sizes = NP_SIZES;
+          var im2 = new Image();
+          im2.onload = function () { if (npArt.dataset.ss === ss2) { npArt.srcset = ss2; npArt.src = real; } };
+          im2.src = artPick(real, cssW, NP_WS);
+        });
       }
     }
     else npArt.style.visibility = "hidden";
@@ -1047,7 +1197,9 @@
 
   /* ================= 歌手弹窗 ================= */
   var arCache = {};        /* arid → { artist, songs } */
+  var arIntroCache = {};   /* 第160批：arid → 简介正文（含 briefDesc），成功才缓存 */
   var arCur = null;        /* { arid, name, songs, playable } */
+  var arSeq = 0;           /* 第160批：每次打开 +1，异步回来先比对序号，防旧请求覆盖新弹窗 */
 
   function artistSongsOf(raw) {
     return (raw || []).map(function (s) {
@@ -1066,8 +1218,8 @@
     });
   }
 
-  async function fetchArtist(arid) {
-    if (arCache[arid]) return arCache[arid];
+  async function fetchArtist(arid, force) {
+    if (!force && arCache[arid]) return arCache[arid];
     /* 资料与歌曲并行请求（并发比串行快一倍以上） */
     var pProf = (async function () {
       try {
@@ -1091,7 +1243,14 @@
     return out;
   }
 
-  async function fetchArtistIntro(arid) {
+  /* 第160批：官方 /artist/introduction 有两种返回形态——
+       大歌手：introduction:[{ti,txt}...] 分块长文 + briefDesc 摘要；
+       大量中小歌手：introduction 为空数组，正文只在 briefDesc 里。
+     旧代码只解析分块，于是后者一律被判成「暂时没有公开简介」，看起来就是「简介始终刷不出来」。
+     现在两种都收，并加简介缓存（含「确认无简介」的空结果），失败才不缓存以便重试。 */
+  async function fetchArtistIntro(arid, force) {
+    var ck = "k" + arid;
+    if (!force && Object.prototype.hasOwnProperty.call(arIntroCache, ck)) return arIntroCache[ck];
     var d = await neteaseGet("/artist/introduction?id=" + arid);
     var blocks = (d && d.introduction) || [];
     var parts = [];
@@ -1101,7 +1260,13 @@
       var ti = String((b && b.ti) || "").trim();
       parts.push(ti ? "【" + ti + "】\n" + txt : txt);
     });
-    return parts.join("\n\n");
+    var brief = String((d && d.briefDesc) || "").trim();
+    var body = parts.join("\n\n");
+    /* briefDesc 有时和某个分块完全重复，重复就不另起一段 */
+    if (brief && body.indexOf(brief) < 0) body = body ? (brief + "\n\n" + body) : brief;
+    /* 只有接口明确回了 200 才把「空简介」缓存下来，避免把异常包/网络怪包误记成「这位歌手没简介」 */
+    if (body || (d && d.code === 200)) arIntroCache[ck] = body;
+    return body;
   }
 
   /* 没有歌手 id 时（例如备用通道的结果）按名字反查一次 */
@@ -1112,12 +1277,17 @@
     return ars.length ? ars[0].id : null;
   }
 
+  /* 关闭弹窗 / 点歌离开时让在途的异步请求全部作废，避免旧请求回来又把弹窗顶开或串台 */
+  function cancelArtist() { arSeq++; }
+
   function arShowLoading(name) {
     arMask.hidden = false;
     arName.textContent = name || "歌手";
     arMetas.textContent = "";
     arStats.textContent = "正在获取歌手信息…";
-    arIntro.textContent = "";
+    /* 第160批：加载期给个占位，别留一片空白让人以为简介坏了 */
+    arIntro.textContent = "正在获取简介…";
+    arIntro.classList.add("is-loading");
     arSongTitle.textContent = "";
     arSongs.innerHTML = '<p class="artist-hint">加载中…</p>';
     arPlayAll.disabled = true;
@@ -1125,23 +1295,65 @@
     arAvatar.style.visibility = "hidden";
   }
 
-  async function openArtist(arid, aname) {
+  /* 简介渲染统一收口：成功写正文，失败写「提示 + 可点的重试按钮」 */
+  function setArtistIntro(text) {
+    arIntro.classList.remove("is-loading");
+    arIntro.textContent = text || "这位歌手暂时没有公开简介～";
+  }
+  function setArtistIntroFail(arid, name, msg) {
+    arIntro.classList.remove("is-loading");
+    arIntro.textContent = "";
+    var span = document.createElement("span");
+    span.className = "artist-intro-msg";
+    span.textContent = msg || "简介获取失败，稍后再试～";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "artist-intro-retry";
+    btn.textContent = "点这里重试";
+    btn.dataset.arid = arid || "";
+    btn.dataset.aname = name || "";
+    arIntro.appendChild(span);
+    arIntro.appendChild(btn);
+  }
+
+  /* 第160批：force=true 走「重新拉取」通道（跳过资料缓存和简介缓存），给失败后的重试按钮用。
+     arSeq 是本次打开的序号：任何 await 回来都先比对，序号对不上就直接丢弃，
+     否则慢的旧请求会把刚打开的新歌手弹窗覆盖掉（名字是新的、简介却是旧的）。 */
+  async function openArtist(arid, aname, force) {
+    var seq = ++arSeq;
+    var name0 = aname || "";
     arCur = null;
-    arShowLoading(aname);
+    arShowLoading(name0);
+    var pIntro = null;
     try {
-      if (!arid && aname) arid = await resolveArtistId(aname);
+      if (!arid && name0) arid = await resolveArtistId(name0);
+      if (seq !== arSeq) return;
       if (!arid) throw new Error("找不着这位歌手的信息～");
-      /* 简介和资料/歌曲一起要，谁先回来谁先显示 */
-      var pIntro = fetchArtistIntro(arid).catch(function () { return null; });
-      var data = await fetchArtist(arid);
+      /* 简介和资料/歌曲一起要，谁先回来谁先显示。
+         失败不再静默当作 null 混进「无简介」，而是明确区分，交给下面的失败渲染。 */
+      pIntro = fetchArtistIntro(arid, force).then(
+        function (txt) { return { ok: true, txt: txt }; },
+        function () { return { ok: false, txt: "" }; }
+      );
+      var data = await fetchArtist(arid, force);
+      if (seq !== arSeq) return;
       var prof = data.artist || {};
       var songs = data.songs || [];
       if (!songs.length && !prof.name) throw new Error("找不着这位歌手的信息～");
 
-      arName.textContent = prof.name || aname || "歌手";
+      arName.textContent = prof.name || name0 || "歌手";
+      var shownName = arName.textContent;
       var alias = (prof.alias || []).join(" / ");
       arAvatar.dataset.fb = "";
-      if (prof.picUrl) { arAvatar.src = bigArt(prof.picUrl, 300); arAvatar.style.visibility = "visible"; }
+      if (prof.picUrl) {
+        /* 第156批：头像 92px（窄屏 72px），原来固定要 300y300，1x 屏白下载、3x 屏又不够。
+           按 CSS 尺寸给候选（跟 .artist-avatar 的两个宽度对齐） */
+        arAvatar.removeAttribute("srcset");
+        arAvatar.sizes = "(max-width: 640px) 72px, 92px";
+        arAvatar.srcset = artSrcset(prof.picUrl, [92, 184, 276]);
+        arAvatar.src = bigArt(prof.picUrl, 300);   /* 兜底：不支持 srcset 时仍走原来的 300 */
+        arAvatar.style.visibility = "visible";
+      }
       else arAvatar.style.visibility = "hidden";
       arMetas.textContent = alias ? ("别名：" + alias) : "";
       var stat = [];
@@ -1151,16 +1363,22 @@
       arStats.textContent = stat.join(" · ");
 
       /* 歌曲列表先出来，播放地址过滤与简介在后台继续 */
-      renderArtistSongs(arid, arName.textContent, songs);
-      arCur = { arid: arid, name: arName.textContent, songs: songs, playable: [] };
+      renderArtistSongs(arid, shownName, songs);
+      arCur = { arid: arid, name: shownName, songs: songs, playable: [] };
       var pFiltered = filterPlayable(songs);
 
-      var intro = await pIntro;
-      arIntro.textContent = intro === null
-        ? "简介获取失败，稍后再试～"
-        : (intro || "这位歌手暂时没有公开简介～");
+      var ir = await pIntro;
+      if (seq !== arSeq) return;                       /* 旧请求：连简介都不许写 */
+      if (ir.ok) {
+        /* 简介接口没给内容时，资料接口自带的 briefDesc 还能兜一层 */
+        var fb = String(prof.briefDesc || "").trim();
+        setArtistIntro(ir.txt || fb || "");
+      } else {
+        setArtistIntroFail(arid, shownName, "简介获取失败，稍后再试～");
+      }
 
       var r = await pFiltered;
+      if (seq !== arSeq) return;
       if (arCur && arCur.arid === arid) {
         arCur.playable = r.list;
         arPlayAll.disabled = !r.list.length;
@@ -1168,8 +1386,11 @@
         if (!r.list.length && songs.length) arSongTitle.textContent = "热门 " + songs.length + " 首 · 暂无无版权限制的可播放曲目";
       }
     } catch (e) {
+      if (seq !== arSeq) return;
       arStats.textContent = "";
       arSongs.innerHTML = '<p class="artist-hint">' + esc(e.message || "获取失败，稍后再试～") + "</p>";
+      /* 第160批：主链路失败也要接管简介区（以前这里只写统计和歌曲，简介永远留白） */
+      setArtistIntroFail(arid, name0, "歌手信息没加载出来，稍后再试～");
     }
   }
 
@@ -1201,6 +1422,7 @@
     if (idx < 0) { /* 这首不在可播放集合里，就从它开始按原列表播（失败会自己提示） */
       list = arCur.songs; idx = i;
     }
+    cancelArtist();
     arMask.hidden = true;
     playList(list, idx, { source: "artist" });
   });
@@ -1208,11 +1430,18 @@
     if (!arCur) return;
     var list = arCur.playable.length ? arCur.playable : arCur.songs;
     if (!list.length) return;
+    cancelArtist();
     arMask.hidden = true;
     playList(list, 0, { source: "artist" });
   });
-  arClose.addEventListener("click", function () { arMask.hidden = true; });
-  arMask.addEventListener("click", function (e) { if (e.target === arMask) arMask.hidden = true; });
+  /* 第160批：简介失败态里的「点这里重试」→ 带 force 重新拉取 */
+  arIntro.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest(".artist-intro-retry");
+    if (!b) return;
+    openArtist(b.dataset.arid || "", b.dataset.aname || "", true);
+  });
+  arClose.addEventListener("click", function () { cancelArtist(); arMask.hidden = true; });
+  arMask.addEventListener("click", function (e) { if (e.target === arMask) { cancelArtist(); arMask.hidden = true; } });
 
   /* 悬浮窗 / 详情页的歌手名也可点开歌手页 */
   [plArtist, npArtist].forEach(function (el) {
@@ -1223,10 +1452,44 @@
     });
   });
 
-  /* Esc：先关歌手页，再关详情页 */
+  /* ================= 第159批：点悬浮窗小封面 → 高清大图灯箱 ================= */
+  var artZoomSeq = 0;
+  function openArtZoom() {
+    var t = current();
+    if (!t || !t.art) return;
+    var seq = ++artZoomSeq, tid = String(t.id);
+    artCap.textContent = t.name + (t.artist ? " · " + t.artist : "");
+    artMask.hidden = false;
+    artBig.dataset.fb = "";
+    artBig.style.visibility = "visible";
+    artBig.dataset.tid = tid;
+    artBig.removeAttribute("srcset");
+    artBig.sizes = ART_SIZES;
+    artBig.src = t.art;                       /* 先用现成的小图顶上，不闪白框 */
+    var ss = artSrcset(t.art, ART_WS);
+    if (ss) artBig.srcset = ss;
+    /* 代理封面 90x90 直接放大到大图会惨不忍睹：解析真图床地址后换成 1000y1000 档 */
+    if (isProxyArt(t.art)) {
+      resolveArt(t.art).then(function (real) {
+        if (seq !== artZoomSeq || real === t.art || artBig.dataset.tid !== tid) return;
+        var ss2 = artSrcset(real, ART_WS);
+        artBig.removeAttribute("srcset");
+        artBig.src = bigArt(real, 1000);
+        artBig.sizes = ART_SIZES;
+        if (ss2) artBig.srcset = ss2;
+      });
+    }
+  }
+  function closeArtZoom() { artZoomSeq++; artMask.hidden = true; }
+  plArt.addEventListener("click", function (e) { e.stopPropagation(); openArtZoom(); });
+  artClose.addEventListener("click", closeArtZoom);
+  artMask.addEventListener("click", function (e) { if (e.target === artMask) closeArtZoom(); });
+
+  /* Esc：先关封面大图，再关歌手页，再关详情页 */
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
-    if (!arMask.hidden) { arMask.hidden = true; return; }
+    if (!artMask.hidden) { closeArtZoom(); return; }
+    if (!arMask.hidden) { cancelArtist(); arMask.hidden = true; return; }
     if (!npMask.hidden) closeNowPlaying();
   });
 
@@ -1298,8 +1561,8 @@
     setHistory: setHistory,
 
     /* 歌手 */
-    openArtist: openArtist,
-    closeArtist: function () { arMask.hidden = true; },
+    openArtist: openArtist,                 /* 第三个参数 force=true 可强制重新拉取 */
+    closeArtist: function () { cancelArtist(); arMask.hidden = true; },
     preloadArtist: function (arid) { if (arid) fetchArtist(arid).catch(function () {}); },
 
     /* 复用给页面 */
@@ -1311,6 +1574,13 @@
     prefetchLyrics: queueLrcPrefetch,
     artistSongsOf: artistSongsOf,
     artOf: artOf,
+    bigArt: bigArt,
+    artSrcset: artSrcset,
+    resolveArt: resolveArt,
+    isProxyArt: isProxyArt,
+    /* 第159批：页面卡片按钮复用同一套 SVG 图标与状态切换 */
+    playIcon: function () { return PLAY_ICON_SVG; },
+    setPlayIcon: setPlayIcon,
     esc: esc,
     fmt: fmt,
   };
